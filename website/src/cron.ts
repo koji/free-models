@@ -235,8 +235,9 @@ async function fetchWithRetry(attempts = 2): Promise<Model[]> {
 async function runScheduled(env: Env): Promise<void> {
   const now = new Date().toISOString();
   const kv = env.FREE_MODELS_KV;
-  const priorHealth = await loadHealth(kv);
+  let priorHealth = emptyHealth();
   try {
+    priorHealth = await loadHealth(kv);
     const fresh = await fetchWithRetry(2);
     const prior = await loadPriorCatalog(kv, now);
     if (isSmallListDrop(prior.size, fresh.length)) {
