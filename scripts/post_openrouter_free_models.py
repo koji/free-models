@@ -16,7 +16,7 @@ FREE_SUFFIX = ":free"
 STEALTH_MARKER = "stealth/"
 POST_CHAR_LIMIT = 300
 SAFETY_MARGIN = 4
-FETCH_RETRIES = 2
+FETCH_RETRIES = 3  # total attempts: first try + 2 retries
 RETRY_BACKOFF_S = 1
 
 
@@ -58,13 +58,25 @@ def is_free_pricing(pricing: dict[str, Any] | None) -> bool:
     return has_numeric_value
 
 
+def _is_retryable(exc: Exception) -> bool:
+    # Transient failures only. A 4xx, a parse error, or a bug in this
+    # script will fail the same way on every attempt, so fail fast.
+    if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+        return True
+    if isinstance(exc, requests.HTTPError) and exc.response is not None:
+        status = exc.response.status_code
+        return status == 429 or status >= 500
+    return False
+
+
 def fetch_models() -> list[Model]:
     last_error: Exception | None = None
     for attempt in range(FETCH_RETRIES):
         try:
             return _fetch_models_once()
         except Exception as exc:
-            # Retry any fetch or parse failure; the last error surfaces below.
+            if not _is_retryable(exc):
+                raise
             last_error = exc
             if attempt + 1 < FETCH_RETRIES:
                 time.sleep(RETRY_BACKOFF_S * (attempt + 1))
