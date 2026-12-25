@@ -12,8 +12,9 @@ Hourly updated list of free models on OpenRouter. Cloudflare Workers Cron + Page
 - `website/src/cron.ts` — Cron Worker (plain TypeScript, `scheduled` + `fetch` for health check)
 - `website/functions/api/models.ts` — Pages Function `GET /api/models`
 - `website/public/` — static site (plain HTML/CSS/JS, no build)
-- KV binding: `FREE_MODELS_KV`, key: `openrouter:free-models:latest`
+- KV binding: `FREE_MODELS_KV`, keys: `openrouter:free-models:latest` (payload), `openrouter:free-models:health` (worker health)
 - Stored payload: `{ updatedAt: ISO8601, count: number, models: [{ id, name, context_length }] }`
+- Stored health: `{ consecutiveFailures: number, lastErrorAt: string | null, lastError: string | null }` (failure markers live only here; the API merges them into its response, so a failing run never rewrites the catalog)
 
 ## Setup
 
@@ -73,7 +74,8 @@ pnpm deploy:pages
 
 ## API
 
-- `GET /api/models` → `200 { updatedAt, count, models }` with `Cache-Control: public, max-age=600`
+- `GET /api/models` → `200 { updatedAt, count, models, stale, consecutiveFailures, lastErrorAt }` with `Cache-Control: public, max-age=600` (the last three fields are merged in from the health key at read time)
+  - `stale: true` or `consecutiveFailures > 0` → the site shows a staleness warning near the dataset info
 - KV empty → `503 { error: "data not yet available" }`
 
 ## Data logic
@@ -81,7 +83,7 @@ pnpm deploy:pages
 - Free model = (id ends with `:free` or starts with `stealth/`) and every numeric field in `pricing` is `0`, with at least one numeric field present (mirrors `scripts/post_openrouter_free_models.py:is_free_model`)
 - Source URL uses `?output_modalities=all` so speech and embedding free models are included
 - Sorted by `model_id` (case-insensitive) by default
-- On fetch failure: KV is not overwritten (previous data kept), one retry with backoff
+- On fetch or KV-write failure: the catalog payload is not touched (previous data kept, and an overlapping successful run cannot be rolled back), one retry with backoff, and the failure is recorded in `openrouter:free-models:health` as `{ consecutiveFailures, lastErrorAt, lastError }`; the counter resets to 0 on the next successful run (the small-list safety guard is not counted as a failure)
 
 ## Design
 

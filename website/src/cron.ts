@@ -5,8 +5,10 @@ export interface Env {
 
 const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models?output_modalities=all";
 const KV_KEY = "openrouter:free-models:latest";
+const HEALTH_KEY = "openrouter:free-models:health";
 const FREE_SUFFIX = ":free";
 const STEALTH_MARKER = "stealth/";
+const MAX_ERROR_LEN = 500;
 
 export const STORED_VERSION = 2;
 export const NEW_WINDOW_DAYS = 7;
@@ -33,6 +35,50 @@ export interface StoredPayload {
   count: number;
   newWindowDays: number;
   models: TrackedFreeModel[];
+}
+
+// Worker health, tracked under HEALTH_KEY on every completed run.
+// Lets the site surface repeated update failures instead of silently serving stale data.
+// Failure markers live only here, never in the catalog payload: the API
+// merges them into its response, so a failing run cannot rewrite (and
+// potentially roll back) a catalog another overlapping run just stored.
+export interface WorkerHealth {
+  consecutiveFailures: number;
+  lastErrorAt: string | null;
+  lastError: string | null;
+}
+
+export function emptyHealth(): WorkerHealth {
+  return { consecutiveFailures: 0, lastErrorAt: null, lastError: null };
+}
+
+export async function loadHealth(kv: KVNamespace): Promise<WorkerHealth> {
+  const raw = await kv.get(HEALTH_KEY);
+  if (!raw) return emptyHealth();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return emptyHealth();
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return emptyHealth();
+  const record = parsed as Record<string, unknown>;
+  const consecutiveFailures =
+    typeof record["consecutiveFailures"] === "number" && Number.isFinite(record["consecutiveFailures"])
+      ? Math.max(0, Math.floor(record["consecutiveFailures"]))
+      : 0;
+  const lastErrorAt = typeof record["lastErrorAt"] === "string" ? record["lastErrorAt"] : null;
+  const lastError = typeof record["lastError"] === "string" ? record["lastError"] : null;
+  return { consecutiveFailures, lastErrorAt, lastError };
+}
+
+async function storeHealth(kv: KVNamespace, health: WorkerHealth): Promise<void> {
+  await kv.put(HEALTH_KEY, JSON.stringify(health));
+}
+
+function errorMessage(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  return msg.length > MAX_ERROR_LEN ? msg.slice(0, MAX_ERROR_LEN) : msg;
 }
 
 export function backfillTimestamp(now: string): string {
@@ -187,36 +233,60 @@ async function fetchWithRetry(attempts = 2): Promise<Model[]> {
 
 async function runScheduled(env: Env): Promise<void> {
   const now = new Date().toISOString();
-  const fresh = await fetchWithRetry(2);
-  const prior = await loadPriorCatalog(env.FREE_MODELS_KV, now);
-  if (isSmallListDrop(prior.size, fresh.length)) {
-    console.warn(`Small-list guard: fresh=${fresh.length} prev=${prior.size}, keeping previous flags`);
-    return;
+  const kv = env.FREE_MODELS_KV;
+  let priorHealth = emptyHealth();
+  try {
+    priorHealth = await loadHealth(kv);
+    const fresh = await fetchWithRetry(2);
+    const prior = await loadPriorCatalog(kv, now);
+    if (isSmallListDrop(prior.size, fresh.length)) {
+      // Safety guard, not a failure: keep previous data and health as-is.
+      console.warn(`Small-list guard: fresh=${fresh.length} prev=${prior.size}, keeping previous flags`);
+      return;
+    }
+    const currentIds = fresh.map((m) => m.id);
+    const prunedPrior = pruneRegistry(prior, new Set(currentIds), now);
+    let merged: Map<string, string>;
+    if (prunedPrior.size === 0) {
+      const backfill = backfillTimestamp(now);
+      merged = new Map(currentIds.map((id) => [id, backfill] as [string, string]));
+    } else {
+      merged = mergeFirstSeen(prunedPrior, currentIds, now);
+    }
+    const tracked: TrackedFreeModel[] = fresh.map((m) => ({
+      id: m.id,
+      name: m.name,
+      context_length: m.context_length,
+      firstSeenAt: merged.get(m.id) ?? now,
+    }));
+    const payload: StoredPayload = {
+      version: STORED_VERSION,
+      updatedAt: now,
+      count: tracked.length,
+      newWindowDays: NEW_WINDOW_DAYS,
+      models: tracked,
+    };
+    await kv.put(KV_KEY, JSON.stringify(payload));
+    await storeHealth(kv, emptyHealth());
+    console.log(`Stored ${tracked.length} free models at ${payload.updatedAt}`);
+  } catch (e) {
+    // Record the failure (fetch or KV write) before the error propagates,
+    // so repeated failures are visible instead of failing silently.
+    const health: WorkerHealth = {
+      consecutiveFailures: priorHealth.consecutiveFailures + 1,
+      lastErrorAt: now,
+      lastError: errorMessage(e),
+    };
+    try {
+      await storeHealth(kv, health);
+    } catch {
+      // Health record is best-effort; the original error still propagates.
+    }
+    // The catalog payload is left untouched on failure. The API merges
+    // the health markers into its response, so visitors still get the
+    // staleness warning without this run rewriting shared catalog data.
+    throw e;
   }
-  const currentIds = fresh.map((m) => m.id);
-  const prunedPrior = pruneRegistry(prior, new Set(currentIds), now);
-  let merged: Map<string, string>;
-  if (prunedPrior.size === 0) {
-    const backfill = backfillTimestamp(now);
-    merged = new Map(currentIds.map((id) => [id, backfill] as [string, string]));
-  } else {
-    merged = mergeFirstSeen(prunedPrior, currentIds, now);
-  }
-  const tracked: TrackedFreeModel[] = fresh.map((m) => ({
-    id: m.id,
-    name: m.name,
-    context_length: m.context_length,
-    firstSeenAt: merged.get(m.id) ?? now,
-  }));
-  const payload: StoredPayload = {
-    version: STORED_VERSION,
-    updatedAt: now,
-    count: tracked.length,
-    newWindowDays: NEW_WINDOW_DAYS,
-    models: tracked,
-  };
-  await env.FREE_MODELS_KV.put(KV_KEY, JSON.stringify(payload));
-  console.log(`Stored ${tracked.length} free models at ${payload.updatedAt}`);
 }
 
 export default {
