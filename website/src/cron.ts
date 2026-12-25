@@ -35,14 +35,13 @@ export interface StoredPayload {
   count: number;
   newWindowDays: number;
   models: TrackedFreeModel[];
-  // Staleness markers (additive; absent on payloads written before this change)
-  stale?: boolean;
-  consecutiveFailures?: number;
-  lastErrorAt?: string | null;
 }
 
 // Worker health, tracked under HEALTH_KEY on every completed run.
 // Lets the site surface repeated update failures instead of silently serving stale data.
+// Failure markers live only here, never in the catalog payload: the API
+// merges them into its response, so a failing run cannot rewrite (and
+// potentially roll back) a catalog another overlapping run just stored.
 export interface WorkerHealth {
   consecutiveFailures: number;
   lastErrorAt: string | null;
@@ -266,9 +265,6 @@ async function runScheduled(env: Env): Promise<void> {
       count: tracked.length,
       newWindowDays: NEW_WINDOW_DAYS,
       models: tracked,
-      stale: false,
-      consecutiveFailures: 0,
-      lastErrorAt: null,
     };
     await kv.put(KV_KEY, JSON.stringify(payload));
     await storeHealth(kv, emptyHealth());
@@ -286,20 +282,9 @@ async function runScheduled(env: Env): Promise<void> {
     } catch {
       // Health record is best-effort; the original error still propagates.
     }
-    // Patch the stored payload's staleness markers so the site can warn
-    // visitors; the models and updatedAt stay from the last successful run.
-    try {
-      const raw = await kv.get(KV_KEY);
-      if (raw) {
-        const payload = JSON.parse(raw) as StoredPayload;
-        payload.stale = true;
-        payload.consecutiveFailures = health.consecutiveFailures;
-        payload.lastErrorAt = health.lastErrorAt;
-        await kv.put(KV_KEY, JSON.stringify(payload));
-      }
-    } catch {
-      // Staleness patch is best-effort; the original error still propagates.
-    }
+    // The catalog payload is left untouched on failure. The API merges
+    // the health markers into its response, so visitors still get the
+    // staleness warning without this run rewriting shared catalog data.
     throw e;
   }
 }
