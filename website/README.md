@@ -1,17 +1,21 @@
 # OpenRouter Free Models — Website
 
-Hourly updated list of free models on OpenRouter. Cloudflare Workers Cron + Pages.
+Hourly updated list of free models on OpenRouter. One Cloudflare Worker serves the site, the API, and the hourly update.
 
-- Cron Worker: fetches `https://openrouter.ai/api/v1/models` every hour, filters free models, stores to KV
-- Pages: static site (`public/`) + Pages Function (`functions/api/models.ts`) that reads KV
+- Scheduled run: fetches `https://openrouter.ai/api/v1/models` every hour, filters free models, stores to KV
+- Static Assets: the site in `public/`, served by the same Worker
+- `GET /api/models`: returns the KV payload with health markers merged in
+
+Live at https://openrouter-free-models.baxin1919.workers.dev/
 
 > Existing `scripts/post_openrouter_free_models.py` and `.github/workflows/post-openrouter-free-models.yml` are not modified.
 
 ## Architecture
 
-- `website/src/cron.ts` — Cron Worker (plain TypeScript, `scheduled` + `fetch` for health check)
-- `website/functions/api/models.ts` — Pages Function `GET /api/models`
-- `website/public/` — static site (plain HTML/CSS/JS, no build)
+- `website/src/worker.ts` — the Worker (plain TypeScript: `scheduled` for the hourly update, `fetch` for `/api/models`, `/health`, and the manual trigger)
+- `website/cloudflare.config.ts` — Worker configuration for the `cf` CLI (name, cron trigger, KV binding)
+- `website/wrangler.config.ts` — tooling settings for the Wrangler bundler that `cf` delegates to (the static assets directory)
+- `website/public/` — static site (plain HTML/CSS/JS, no build), served as Workers Static Assets
 - KV binding: `FREE_MODELS_KV`, keys: `openrouter:free-models:latest` (payload), `openrouter:free-models:health` (worker health)
 - Stored payload: `{ updatedAt: ISO8601, count: number, models: [{ id, name, context_length }] }`
 - Stored health: `{ consecutiveFailures: number, lastErrorAt: string | null, lastError: string | null }` (failure markers live only here; the API merges them into its response, so a failing run never rewrites the catalog)
@@ -22,55 +26,49 @@ Hourly updated list of free models on OpenRouter. Cloudflare Workers Cron + Page
 
 ```bash
 cd website
-pnpm wrangler kv namespace create FREE_MODELS_KV
-# preview:
-pnpm wrangler kv namespace create FREE_MODELS_KV --preview
+pnpm cf auth login
+pnpm cf kv namespaces create --title FREE_MODELS_KV
 ```
 
-Copy the returned `id` values into `wrangler.toml`:
+Copy the returned `id` into `cloudflare.config.ts`:
 
-```toml
-[[kv_namespaces]]
-binding = "FREE_MODELS_KV"
-id = "YOUR_KV_ID"
-preview_id = "YOUR_PREVIEW_KV_ID"
+```ts
+env: {
+	FREE_MODELS_KV: bindings.kv({
+		id: "YOUR_KV_ID",
+	}),
+},
 ```
 
-### 2. Bind KV to Pages (dashboard)
+No preview namespace is needed. `cf dev` uses a local KV simulation unless the binding sets `dev: { remote: true }`.
 
-Cloudflare Dashboard → Pages → your project → Settings → Functions → KV namespace bindings:
-
-- Variable name: `FREE_MODELS_KV`
-- KV namespace: same as above
-
-### 3. Local dev
+### 2. Local dev
 
 ```bash
 cd website
 pnpm install
-
-# Cron Worker (local, Miniflare KV)
-pnpm dev:cron
-# Trigger scheduled run manually:
-# curl -X POST http://localhost:8787/__scheduled
-
-# Pages + Functions (local)
-pnpm dev:pages
-# open http://localhost:8788
+pnpm dev
+# open http://localhost:8787
+# Trigger the scheduled run manually:
+# curl "http://localhost:8787/cdn-cgi/local/scheduled"
 ```
 
-### 4. Deploy
+The local KV starts empty, so `/api/models` returns `503` until a scheduled run succeeds or the key is seeded:
+
+```bash
+pnpm cf kv keys put "openrouter:free-models:latest" \
+  --namespace-id <KV_ID> --local --file seed.json
+```
+
+### 3. Deploy
 
 ```bash
 cd website
-
-# Cron Worker
-pnpm deploy:cron
-
-# Pages (static + Functions)
-pnpm deploy:pages
-# or: pnpm wrangler pages deploy public --project-name openrouter-free-models
+pnpm cf auth login   # once; separate from any Wrangler login
+pnpm deploy
 ```
+
+`cf deploy` builds the Worker and its static assets and deploys both. Wrangler stays in `devDependencies` because `cf` uses it as the bundler for this project. No command in this repo calls Wrangler directly.
 
 ## API
 

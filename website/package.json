@@ -2,17 +2,16 @@
   "name": "openrouter-free-models-website",
   "private": true,
   "version": "1.0.0",
-  "description": "Hourly updated list of free models on OpenRouter — Cloudflare Workers Cron + Pages",
+  "description": "Hourly updated list of free models on OpenRouter — Cloudflare Worker with Cron and Static Assets",
   "type": "module",
   "scripts": {
-    "dev:cron": "wrangler dev --local src/cron.ts",
-    "dev:pages": "wrangler pages dev public --kv FREE_MODELS_KV",
-    "deploy:cron": "wrangler deploy --config wrangler.toml",
-    "deploy:pages": "wrangler pages deploy public --project-name openrouter-free-models",
-    "typecheck": "tsc --noEmit"
+    "dev": "cf dev",
+    "build": "cf build",
+    "deploy": "cf deploy",
+    "typecheck": "cf workers types && tsc --noEmit"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261223.1",
+    "cf": "^1.4.0",
     "typescript": "^7.1.2",
     "wrangler": "^4.177.0"
   },

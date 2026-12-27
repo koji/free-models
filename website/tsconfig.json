@@ -5,8 +5,12 @@
     "moduleResolution": "bundler",
     "lib": ["ES2022"],
     "strict": true,
-    "noEmit": true,
-    "types": ["@cloudflare/workers-types"]
+    "noEmit": true
   },
-  "include": ["src/**/*", "functions/**/*"]
+  "include": [
+    "src/**/*",
+    "cloudflare.config.ts",
+    "wrangler.config.ts",
+    ".cloudflare/types"
+  ]
 }
