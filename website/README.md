@@ -70,6 +70,14 @@ pnpm deploy
 
 `cf deploy` builds the Worker and its static assets and deploys both. Wrangler stays in `devDependencies` because `cf` uses it as the bundler for this project. No command in this repo calls Wrangler directly.
 
+The manual trigger (`POST /__scheduled`) stays disabled until you set its secret on the Worker:
+
+```bash
+pnpm cf workers secrets update CRON_SECRET --worker openrouter-free-models
+```
+
+The secret is not declared in `cloudflare.config.ts`. A declared secret is required at deploy time, and this one is optional.
+
 ## API
 
 - `GET /api/models` → `200 { updatedAt, count, models, stale, consecutiveFailures, lastErrorAt }` with `Cache-Control: public, max-age=600` (the last three fields are merged in from the health key at read time)
