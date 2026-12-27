@@ -2,7 +2,7 @@
 
 An hourly list of the free models on [OpenRouter](https://openrouter.ai/), published as a website and as Bluesky posts.
 
-- Website: https://openrouter-free-models-et6.pages.dev/
+- Website: https://openrouter-free-models.baxin1919.workers.dev/
 - Bluesky: https://bsky.app/profile/baxin.bsky.social
 - Source list on OpenRouter: https://openrouter.ai/models?q=free
 
@@ -17,18 +17,18 @@ A model counts as free when both conditions hold:
 1. Its ID ends with `:free`, or starts with `stealth/`.
 2. Its `pricing` object has at least one numeric field, and every numeric field is `0`.
 
-The rule lives in two places, one per publisher: `isFreeModel` in `website/src/cron.ts` and `is_free_model` in `scripts/post_openrouter_free_models.py`. Change both when the rule changes. A shared conformance fixture, `scripts/tests/fixtures/free-model-cases.json`, pins the agreed behavior of both implementations. Update the fixture first, then make both suites pass:
+The rule lives in two places, one per publisher: `isFreeModel` in `website/src/worker.ts` and `is_free_model` in `scripts/post_openrouter_free_models.py`. Change both when the rule changes. A shared conformance fixture, `scripts/tests/fixtures/free-model-cases.json`, pins the agreed behavior of both implementations. Update the fixture first, then make both suites pass:
 
 ```bash
 python3 -m unittest discover -s scripts/tests -v
-node website/tests/cron.filter.test.mts   # Node >= 22.18
+node website/tests/worker.filter.test.mts   # Node >= 22.18
 ```
 
 Details, including the three edge cases where Python and TypeScript legitimately disagree, are in [`scripts/tests/README.md`](scripts/tests/README.md).
 
 ## Website
 
-A Cloudflare Workers Cron job runs every hour (`0 * * * *`). It fetches the model list, applies the free rule, and writes the result to Cloudflare KV under the key `openrouter:free-models:latest`. A Cloudflare Pages site serves the list, and a Pages Function returns the stored payload at `GET /api/models`.
+One Cloudflare Worker runs the site. Its Cron trigger fires every hour (`0 * * * *`), fetches the model list, applies the free rule, and writes the result to Cloudflare KV under the key `openrouter:free-models:latest`. The same Worker serves the static page from Workers Static Assets and returns the stored payload at `GET /api/models`. The project uses the `cf` CLI for development and deployment.
 
 The page shows each model's ID, name, and context length. It has a search box that filters by ID or name, and each column header sorts the table. A model first seen within the last 7 days gets a NEW badge with its first-seen date.
 
@@ -39,7 +39,7 @@ Two guards keep bad data off the page:
 
 ### API
 
-`GET https://openrouter-free-models-et6.pages.dev/api/models` returns the stored payload as JSON, with `Cache-Control: public, max-age=600`.
+`GET https://openrouter-free-models.baxin1919.workers.dev/api/models` returns the stored payload as JSON, with `Cache-Control: public, max-age=600`.
 
 ```json
 {
@@ -98,8 +98,8 @@ This posts to the account right away, unless the list matches `.github/bluesky-l
 scripts/post_openrouter_free_models.py   Bluesky poster (Python)
 scripts/tests/                           Shared free-rule fixture and Python suite
 .github/workflows/                       Schedule for the poster
-website/src/cron.ts                      Hourly Cron Worker, writes to KV
-website/functions/api/models.ts          Pages Function for GET /api/models
+website/src/worker.ts                    Worker: hourly cron, GET /api/models, health
+website/cloudflare.config.ts             Worker configuration for the cf CLI
 website/tests/                           TypeScript suite for the shared fixture
 website/public/                          Static site, plain HTML, CSS, and JS
 website/README.md                        Website setup and deployment

@@ -3,7 +3,7 @@
 The free-model filter is implemented twice in this repo:
 
 - Python: `is_free_model` / `is_free_pricing` in `scripts/post_openrouter_free_models.py`
-- TypeScript: `isFreeModel` / `isFreePricing` in `website/src/cron.ts`
+- TypeScript: `isFreeModel` / `isFreePricing` in `website/src/worker.ts`
 
 `fixtures/free-model-cases.json` is the single shared conformance fixture both
 implementations are tested against. Each case is
@@ -22,7 +22,7 @@ python3 -m unittest discover -s scripts/tests -v
 
 # TypeScript (website cron) — plain Node, no test runner or build step.
 # Requires Node >= 22.18 (native TypeScript type stripping).
-node website/tests/cron.filter.test.mts
+node website/tests/worker.filter.test.mts
 ```
 
 ## Per-implementation overrides

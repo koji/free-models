@@ -1,7 +1,7 @@
 // Conformance test for the free-model filter against the shared fixture.
 //
 // The filter (isFreeModel / isFreePricing) is implemented twice in this repo:
-// here in website/src/cron.ts and in scripts/post_openrouter_free_models.py.
+// here in website/src/worker.ts and in scripts/post_openrouter_free_models.py.
 // scripts/tests/fixtures/free-model-cases.json pins the agreed behavior of both;
 // this test asserts the TypeScript implementation against every case.
 //
@@ -9,10 +9,10 @@
 // strips TypeScript types natively, no build or dependencies needed.
 //
 // Run from the repo root:
-//     node website/tests/cron.filter.test.mts
+//     node website/tests/worker.filter.test.mts
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
-import { isFreeModel } from "../src/cron.ts";
+import { isFreeModel } from "../src/worker.ts";
 
 interface FixtureCase {
   description: string;

@@ -10,9 +10,9 @@ const FREE_SUFFIX = ":free";
 const STEALTH_MARKER = "stealth/";
 const MAX_ERROR_LEN = 500;
 
-export const STORED_VERSION = 2;
-export const NEW_WINDOW_DAYS = 7;
-export const PRUNE_AFTER_DAYS = 30;
+const STORED_VERSION = 2;
+const NEW_WINDOW_DAYS = 7;
+const PRUNE_AFTER_DAYS = 30;
 const BACKFILL_DAYS = NEW_WINDOW_DAYS + 1;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -289,6 +289,47 @@ async function runScheduled(env: Env): Promise<void> {
   }
 }
 
+// GET /api/models. Failure markers live in the health key, written by the
+// scheduled run. They are merged into the catalog response here instead of
+// being stored in the catalog payload, so a failing run never rewrites
+// catalog data that an overlapping successful run may have just stored.
+async function handleModelsApi(env: Env): Promise<Response> {
+  const kv = env.FREE_MODELS_KV;
+  const [raw, health] = await Promise.all([kv.get(KV_KEY), loadHealth(kv)]);
+  if (!raw) {
+    return new Response(JSON.stringify({ error: "data not yet available" }), {
+      status: 503,
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+      },
+    });
+  }
+
+  let body = raw;
+  try {
+    const payload = JSON.parse(raw) as Record<string, unknown>;
+    if (typeof payload === "object" && payload !== null && !Array.isArray(payload)) {
+      body = JSON.stringify({
+        ...payload,
+        stale: health.consecutiveFailures > 0,
+        consecutiveFailures: health.consecutiveFailures,
+        lastErrorAt: health.lastErrorAt,
+      });
+    }
+  } catch {
+    // Unparseable catalog: serve it as stored, as before.
+  }
+
+  return new Response(body, {
+    status: 200,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "public, max-age=600",
+    },
+  });
+}
+
 export default {
   async scheduled(_event: ScheduledEvent, env: Env, _ctx: ExecutionContext): Promise<void> {
     try {
@@ -319,6 +360,12 @@ export default {
       } catch (e) {
         return new Response(`scheduled failed: ${String(e)}`, { status: 500 });
       }
+    }
+    if (url.pathname === "/api/models") {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return new Response("Method not allowed", { status: 405 });
+      }
+      return handleModelsApi(env);
     }
     if (url.pathname === "/health") {
       return new Response("ok", { status: 200, headers: { "content-type": "text/plain" } });

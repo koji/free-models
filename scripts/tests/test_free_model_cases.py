@@ -1,7 +1,7 @@
 """Conformance tests for the free-model filter against the shared fixture.
 
 The filter (is_free_model / is_free_pricing) is implemented twice in this repo:
-here in scripts/post_openrouter_free_models.py and in website/src/cron.ts.
+here in scripts/post_openrouter_free_models.py and in website/src/worker.ts.
 scripts/tests/fixtures/free-model-cases.json pins the agreed behavior of both;
 this suite asserts the Python implementation against every case.
 
